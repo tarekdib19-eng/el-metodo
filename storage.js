@@ -1,5 +1,6 @@
-// === STORAGE MANAGER WITH INDEXEDDB ===
-// Handles all persistent data with automatic localStorage migration
+// === EL MÉTODO · STORAGE MANAGER ===
+// IndexedDB con auto-migración desde localStorage
+// DB Name: MetodoDB, Version: 1
 
 class StorageManager {
   constructor() {
@@ -14,14 +15,14 @@ class StorageManager {
       const request = indexedDB.open(this.dbName, this.version);
 
       request.onerror = () => reject(request.error);
-      request.onsuccess = async () => {
+      request.onsuccess = () => {
         this.db = request.result;
-        await this.migrateFromLocalStorage();
+        this.migrateFromLocalStorage();
         resolve();
       };
 
-      request.onupgradeneeded = (e) => {
-        const db = e.target.result;
+      request.onupgradeneeded = (event) => {
+        const db = event.target.result;
         this.createObjectStores(db);
       };
     });
@@ -30,133 +31,140 @@ class StorageManager {
   createObjectStores(db) {
     // userData: Perfil del usuario
     if (!db.objectStoreNames.contains('userData')) {
-      db.createObjectStore('userData', { keyPath: 'id' });
+      db.createObjectStore('userData');
     }
 
     // tasks: Tareas diarias
     if (!db.objectStoreNames.contains('tasks')) {
       const taskStore = db.createObjectStore('tasks', { keyPath: 'id', autoIncrement: true });
-      taskStore.createIndex('date', 'date', { unique: false });
-      taskStore.createIndex('status', 'status', { unique: false });
-      taskStore.createIndex('area', 'area', { unique: false });
+      taskStore.createIndex('dateIndex', 'date', { unique: false });
+      taskStore.createIndex('statusIndex', 'status', { unique: false });
+      taskStore.createIndex('areaIndex', 'area', { unique: false });
     }
 
-    // habits: Hábitos recurrentes
+    // habits: Hábitos y streaks
     if (!db.objectStoreNames.contains('habits')) {
       const habitStore = db.createObjectStore('habits', { keyPath: 'id', autoIncrement: true });
-      habitStore.createIndex('area', 'area', { unique: false });
-      habitStore.createIndex('frequency', 'frequency', { unique: false });
+      habitStore.createIndex('areaIndex', 'area', { unique: false });
+      habitStore.createIndex('frequencyIndex', 'frequency', { unique: false });
     }
 
     // goals: Objetivos a largo plazo
     if (!db.objectStoreNames.contains('goals')) {
       const goalStore = db.createObjectStore('goals', { keyPath: 'id', autoIncrement: true });
-      goalStore.createIndex('status', 'status', { unique: false });
-      goalStore.createIndex('dueDate', 'dueDate', { unique: false });
+      goalStore.createIndex('statusIndex', 'status', { unique: false });
+      goalStore.createIndex('dueDateIndex', 'dueDate', { unique: false });
     }
 
     // achievements: Logros desbloqueados
     if (!db.objectStoreNames.contains('achievements')) {
-      const achievementStore = db.createObjectStore('achievements', { keyPath: 'id', autoIncrement: true });
-      achievementStore.createIndex('unlockedAt', 'unlockedAt', { unique: false });
+      const achievStore = db.createObjectStore('achievements', { keyPath: 'id', autoIncrement: true });
+      achievStore.createIndex('unlockedAtIndex', 'unlockedAt', { unique: false });
     }
 
-    // activityLog: Para heatmap (último año)
+    // activityLog: Datos para heatmap (365 días)
     if (!db.objectStoreNames.contains('activityLog')) {
-      const logStore = db.createObjectStore('activityLog', { keyPath: 'date' });
-      logStore.createIndex('level', 'level', { unique: false });
+      const actStore = db.createObjectStore('activityLog', { keyPath: 'date' });
+      actStore.createIndex('levelIndex', 'level', { unique: false });
     }
   }
 
-  async migrateFromLocalStorage() {
-    const migrationKey = 'metodo-migrated-v1';
-    if (localStorage.getItem(migrationKey)) return; // Ya migrado
+  migrateFromLocalStorage() {
+    const migrated = localStorage.getItem('metodo-migrated-v1');
+    if (migrated) return; // Ya fue migrado
 
-    try {
-      const userData = localStorage.getItem('metodo-user');
-      const tasks = localStorage.getItem('metodo-tasks');
-      const habits = localStorage.getItem('metodo-habits');
-      const goals = localStorage.getItem('metodo-goals');
+    console.log('[Storage] Migrando desde localStorage a IndexedDB...');
 
-      if (userData) {
-        await this.setUserData(JSON.parse(userData));
-      }
-      if (tasks) {
-        const taskList = JSON.parse(tasks);
-        for (const task of taskList) {
-          await this.addTask(task);
-        }
-      }
-      if (habits) {
-        const habitList = JSON.parse(habits);
-        for (const habit of habitList) {
-          await this.addHabit(habit);
-        }
-      }
-      if (goals) {
-        const goalList = JSON.parse(goals);
-        for (const goal of goalList) {
-          await this.addGoal(goal);
-        }
-      }
-
-      localStorage.setItem(migrationKey, 'true');
-      console.log('[Storage] Migration from localStorage completed');
-    } catch (e) {
-      console.warn('[Storage] Migration error:', e);
+    // Migrar datos existentes
+    const userData = localStorage.getItem('metodo-user');
+    if (userData) {
+      this.setUserData(JSON.parse(userData));
     }
+
+    const tasks = localStorage.getItem('metodo-tasks');
+    if (tasks) {
+      JSON.parse(tasks).forEach(task => this.addTask(task));
+    }
+
+    const habits = localStorage.getItem('metodo-habits');
+    if (habits) {
+      JSON.parse(habits).forEach(habit => this.addHabit(habit));
+    }
+
+    const goals = localStorage.getItem('metodo-goals');
+    if (goals) {
+      JSON.parse(goals).forEach(goal => this.addGoal(goal));
+    }
+
+    localStorage.setItem('metodo-migrated-v1', 'true');
+    console.log('[Storage] ✅ Migración completada');
   }
 
-  // === USER DATA ===
+  // === USUARIO ===
   async getUserData() {
-    return this.query('userData', 'get', 'user') || {
+    return this.transaction('userData', 'readonly', store => store.get('user'));
+  }
+
+  async setUserData(data) {
+    const user = {
       id: 'user',
-      name: 'Usuario',
-      level: 1,
-      xp: 0,
-      xpToNextLevel: 100,
-      theme: 'default',
-      notificationsEnabled: false,
-      notificationTime: '09:00',
-      streak: 0,
-      lastActiveDate: null,
-      createdAt: Date.now(),
+      name: data.name || 'Usuario',
+      level: data.level || 1,
+      xp: data.xp || 0,
+      xpToNextLevel: data.xpToNextLevel || 100,
+      theme: data.theme || 'default',
+      notificationsEnabled: data.notificationsEnabled !== false,
+      notificationTime: data.notificationTime || '09:00',
+      streak: data.streak || 0,
+      lastActiveDate: data.lastActiveDate || new Date().toISOString().split('T')[0],
+      createdAt: data.createdAt || Date.now(),
       updatedAt: Date.now()
     };
+    return this.transaction('userData', 'readwrite', store => store.put(user, 'user'));
   }
 
-  async setUserData(userData) {
-    return this.query('userData', 'put', { ...userData, updatedAt: Date.now() });
-  }
-
-  // === TASKS ===
+  // === TAREAS ===
   async addTask(task) {
-    return this.query('tasks', 'add', {
-      ...task,
-      createdAt: Date.now(),
+    const newTask = {
+      title: task.title || '',
+      date: task.date || new Date().toISOString().split('T')[0],
+      status: task.status || 'pending', // pending, completed, cancelled
+      area: task.area || 'metodo', // trabajo, salud, rel, ahorro, proyectos
+      recurring: task.recurring || false,
+      priority: task.priority || 'normal', // normal, high, low
+      description: task.description || '',
+      createdAt: task.createdAt || Date.now(),
       updatedAt: Date.now()
-    });
+    };
+    return this.transaction('tasks', 'readwrite', store => store.add(newTask));
   }
 
   async getAllTasks() {
-    return this.query('tasks', 'getAll');
+    return this.transaction('tasks', 'readonly', store => store.getAll());
   }
 
   async getTasksByDate(date) {
-    return this.query('tasks', 'index', 'date', IDBKeyRange.only(date));
+    return this.transaction('tasks', 'readonly', store => 
+      store.index('dateIndex').getAll(date)
+    );
   }
 
   async getTasksByStatus(status) {
-    return this.query('tasks', 'index', 'status', IDBKeyRange.only(status));
+    return this.transaction('tasks', 'readonly', store => 
+      store.index('statusIndex').getAll(status)
+    );
+  }
+
+  async getTasksByArea(area) {
+    return this.transaction('tasks', 'readonly', store => 
+      store.index('areaIndex').getAll(area)
+    );
   }
 
   async updateTask(id, updates) {
-    const task = await this.query('tasks', 'get', id);
-    return this.query('tasks', 'put', {
-      ...task,
-      ...updates,
-      updatedAt: Date.now()
-    });
+    const task = await this.transaction('tasks', 'readonly', store => store.get(id));
+    const updated = { ...task, ...updates, updatedAt: Date.now() };
+    return this.transaction('tasks', 'readwrite', store => store.put(updated));
   }
 
   async completeTask(id) {
@@ -164,208 +172,257 @@ class StorageManager {
   }
 
   async deleteTask(id) {
-    return this.query('tasks', 'delete', id);
+    return this.transaction('tasks', 'readwrite', store => store.delete(id));
   }
 
-  // === HABITS ===
+  // === HÁBITOS ===
   async addHabit(habit) {
-    return this.query('habits', 'add', {
-      ...habit,
-      createdAt: Date.now(),
+    const newHabit = {
+      name: habit.name || '',
+      area: habit.area || 'salud',
+      frequency: habit.frequency || 'daily', // daily, weekly, monthly
+      emoji: habit.emoji || '💪',
+      streak: habit.streak || 0,
+      longestStreak: habit.longestStreak || 0,
+      lastCompletedDate: habit.lastCompletedDate || null,
+      completionDates: habit.completionDates || [],
+      createdAt: habit.createdAt || Date.now(),
       updatedAt: Date.now()
-    });
+    };
+    return this.transaction('habits', 'readwrite', store => store.add(newHabit));
   }
 
   async getAllHabits() {
-    return this.query('habits', 'getAll');
+    return this.transaction('habits', 'readonly', store => store.getAll());
   }
 
   async getHabitsByArea(area) {
-    return this.query('habits', 'index', 'area', IDBKeyRange.only(area));
-  }
-
-  async updateHabit(id, updates) {
-    const habit = await this.query('habits', 'get', id);
-    return this.query('habits', 'put', {
-      ...habit,
-      ...updates,
-      updatedAt: Date.now()
-    });
+    return this.transaction('habits', 'readonly', store => 
+      store.index('areaIndex').getAll(area)
+    );
   }
 
   async completeHabit(id) {
-    const habit = await this.query('habits', 'get', id);
+    const habit = await this.transaction('habits', 'readonly', store => store.get(id));
     const today = new Date().toISOString().split('T')[0];
     const isNewDay = habit.lastCompletedDate !== today;
-    const newStreak = isNewDay ? (habit.streak || 0) + 1 : (habit.streak || 0);
-
-    return this.updateHabit(id, {
+    
+    const updated = {
+      ...habit,
       lastCompletedDate: today,
-      streak: newStreak
-    });
+      completionDates: [...(habit.completionDates || []), today],
+      streak: isNewDay ? (habit.streak || 0) + 1 : (habit.streak || 0),
+      longestStreak: Math.max(habit.longestStreak || 0, isNewDay ? (habit.streak || 0) + 1 : (habit.streak || 0)),
+      updatedAt: Date.now()
+    };
+    return this.transaction('habits', 'readwrite', store => store.put(updated));
+  }
+
+  async updateHabit(id, updates) {
+    const habit = await this.transaction('habits', 'readonly', store => store.get(id));
+    const updated = { ...habit, ...updates, updatedAt: Date.now() };
+    return this.transaction('habits', 'readwrite', store => store.put(updated));
   }
 
   async deleteHabit(id) {
-    return this.query('habits', 'delete', id);
+    return this.transaction('habits', 'readwrite', store => store.delete(id));
   }
 
-  // === GOALS ===
+  // === METAS ===
   async addGoal(goal) {
-    return this.query('goals', 'add', {
-      ...goal,
-      status: 'active',
-      createdAt: Date.now(),
+    const newGoal = {
+      title: goal.title || '',
+      description: goal.description || '',
+      status: goal.status || 'active', // active, completed, abandoned
+      dueDate: goal.dueDate || null,
+      progress: goal.progress || 0, // 0-100
+      area: goal.area || 'metodo',
+      priority: goal.priority || 'normal',
+      createdAt: goal.createdAt || Date.now(),
       updatedAt: Date.now()
-    });
+    };
+    return this.transaction('goals', 'readwrite', store => store.add(newGoal));
   }
 
   async getAllGoals() {
-    return this.query('goals', 'getAll');
+    return this.transaction('goals', 'readonly', store => store.getAll());
   }
 
   async getGoalsByStatus(status) {
-    return this.query('goals', 'index', 'status', IDBKeyRange.only(status));
+    return this.transaction('goals', 'readonly', store => 
+      store.index('statusIndex').getAll(status)
+    );
   }
 
   async updateGoal(id, updates) {
-    const goal = await this.query('goals', 'get', id);
-    return this.query('goals', 'put', {
-      ...goal,
-      ...updates,
-      updatedAt: Date.now()
-    });
+    const goal = await this.transaction('goals', 'readonly', store => store.get(id));
+    const updated = { ...goal, ...updates, updatedAt: Date.now() };
+    return this.transaction('goals', 'readwrite', store => store.put(updated));
   }
 
   async completeGoal(id) {
-    return this.updateGoal(id, { status: 'completed', completedAt: Date.now() });
+    return this.updateGoal(id, { status: 'completed', completedAt: Date.now(), progress: 100 });
   }
 
   async deleteGoal(id) {
-    return this.query('goals', 'delete', id);
+    return this.transaction('goals', 'readwrite', store => store.delete(id));
   }
 
-  // === ACHIEVEMENTS ===
+  // === LOGROS ===
   async addAchievement(achievement) {
-    return this.query('achievements', 'add', {
-      ...achievement,
-      unlockedAt: Date.now()
-    });
+    const newAchievement = {
+      name: achievement.name || '',
+      emoji: achievement.emoji || '🏆',
+      description: achievement.description || '',
+      condition: achievement.condition || '', // ej: 'streak-7', 'tasks-50'
+      unlockedAt: achievement.unlockedAt || Date.now()
+    };
+    return this.transaction('achievements', 'readwrite', store => store.add(newAchievement));
   }
 
   async getAllAchievements() {
-    return this.query('achievements', 'getAll');
+    return this.transaction('achievements', 'readonly', store => store.getAll());
   }
 
   async deleteAchievement(id) {
-    return this.query('achievements', 'delete', id);
+    return this.transaction('achievements', 'readwrite', store => store.delete(id));
   }
 
   // === ACTIVITY LOG (para heatmap) ===
   async logActivity(date, level, tasksCompleted) {
-    return this.query('activityLog', 'put', {
+    const entry = {
       date,
-      level: Math.min(4, Math.max(0, level)),
+      level: Math.min(4, Math.max(0, level)), // 0-4
       tasksCompleted,
       loggedAt: Date.now()
-    });
+    };
+    return this.transaction('activityLog', 'readwrite', store => store.put(entry));
   }
 
   async getYearActivity() {
-    const logs = await this.query('activityLog', 'getAll');
-    const yearAgo = new Date();
-    yearAgo.setFullYear(yearAgo.getFullYear() - 1);
-    return logs.filter(log => new Date(log.date) >= yearAgo);
+    const allLogs = await this.transaction('activityLog', 'readonly', store => store.getAll());
+    const oneYearAgo = new Date();
+    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+    
+    return allLogs.filter(log => new Date(log.date) >= oneYearAgo);
   }
 
   async getActivityByDate(date) {
-    return this.query('activityLog', 'get', date);
+    return this.transaction('activityLog', 'readonly', store => store.get(date));
   }
 
-  // === EXPORT / IMPORT ===
+  // === BACKUP & RESTORE ===
   async exportAllData() {
-    const data = {};
-    const stores = ['userData', 'tasks', 'habits', 'goals', 'achievements', 'activityLog'];
+    const [user, tasks, habits, goals, achievements, activity] = await Promise.all([
+      this.transaction('userData', 'readonly', store => store.getAll()),
+      this.transaction('tasks', 'readonly', store => store.getAll()),
+      this.transaction('habits', 'readonly', store => store.getAll()),
+      this.transaction('goals', 'readonly', store => store.getAll()),
+      this.transaction('achievements', 'readonly', store => store.getAll()),
+      this.transaction('activityLog', 'readonly', store => store.getAll())
+    ]);
 
-    for (const store of stores) {
-      data[store] = await this.query(store, 'getAll');
-    }
-
-    return JSON.stringify(data, null, 2);
-  }
-
-  async importAllData(jsonString) {
-    const data = JSON.parse(jsonString);
-    const tx = this.db.transaction(
-      ['userData', 'tasks', 'habits', 'goals', 'achievements', 'activityLog'],
-      'readwrite'
-    );
-
-    for (const [store, items] of Object.entries(data)) {
-      if (Array.isArray(items)) {
-        for (const item of items) {
-          tx.objectStore(store).put(item);
-        }
-      }
-    }
-
-    return new Promise((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-
-  // === UTILITIES ===
-  async getStats() {
     return {
-      tasks: (await this.query('tasks', 'getAll')).length,
-      habits: (await this.query('habits', 'getAll')).length,
-      goals: (await this.query('goals', 'getAll')).length,
-      achievements: (await this.query('achievements', 'getAll')).length,
-      activityLogs: (await this.query('activityLog', 'getAll')).length
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data: {
+        userData: user,
+        tasks,
+        habits,
+        goals,
+        achievements,
+        activityLog: activity
+      }
+    };
+  }
+
+  async importAllData(backup) {
+    if (backup.version !== 1) {
+      throw new Error('Incompatible backup version');
+    }
+
+    const { data } = backup;
+
+    if (data.userData && data.userData.length > 0) {
+      await this.transaction('userData', 'readwrite', store => 
+        data.userData.forEach(item => store.put(item))
+      );
+    }
+
+    if (data.tasks && data.tasks.length > 0) {
+      await this.transaction('tasks', 'readwrite', store => 
+        data.tasks.forEach(item => store.add(item))
+      );
+    }
+
+    if (data.habits && data.habits.length > 0) {
+      await this.transaction('habits', 'readwrite', store => 
+        data.habits.forEach(item => store.add(item))
+      );
+    }
+
+    if (data.goals && data.goals.length > 0) {
+      await this.transaction('goals', 'readwrite', store => 
+        data.goals.forEach(item => store.add(item))
+      );
+    }
+
+    if (data.achievements && data.achievements.length > 0) {
+      await this.transaction('achievements', 'readwrite', store => 
+        data.achievements.forEach(item => store.add(item))
+      );
+    }
+
+    if (data.activityLog && data.activityLog.length > 0) {
+      await this.transaction('activityLog', 'readwrite', store => 
+        data.activityLog.forEach(item => store.put(item))
+      );
+    }
+  }
+
+  // === UTILIDADES ===
+  async getStats() {
+    const [tasks, habits, goals, achievements] = await Promise.all([
+      this.getAllTasks(),
+      this.getAllHabits(),
+      this.getAllGoals(),
+      this.getAllAchievements()
+    ]);
+
+    return {
+      totalTasks: tasks.length,
+      completedTasks: tasks.filter(t => t.status === 'completed').length,
+      totalHabits: habits.length,
+      totalGoals: goals.length,
+      completedGoals: goals.filter(g => g.status === 'completed').length,
+      achievements: achievements.length,
+      dbVersion: this.version,
+      dbName: this.dbName
     };
   }
 
   async clearAll() {
     const stores = ['userData', 'tasks', 'habits', 'goals', 'achievements', 'activityLog'];
-    const tx = this.db.transaction(stores, 'readwrite');
-
-    for (const store of stores) {
-      tx.objectStore(store).clear();
+    
+    for (const storeName of stores) {
+      await this.transaction(storeName, 'readwrite', store => store.clear());
     }
 
-    return new Promise((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    console.log('[Storage] ✅ Base de datos limpiada');
   }
 
-  // === INTERNAL QUERY HELPER ===
-  query(storeName, method, ...args) {
+  // === HELPERS ===
+  transaction(storeName, mode, callback) {
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(storeName, method.includes('put') || method.includes('add') || method.includes('delete') ? 'readwrite' : 'readonly');
-      const store = tx.objectStore(storeName);
-      let request;
+      const txn = this.db.transaction(storeName, mode);
+      const store = txn.objectStore(storeName);
+      const request = callback(store);
 
-      if (method === 'get') {
-        request = store.get(args[0]);
-      } else if (method === 'getAll') {
-        request = store.getAll();
-      } else if (method === 'add') {
-        request = store.add(args[0]);
-      } else if (method === 'put') {
-        request = store.put(args[0]);
-      } else if (method === 'delete') {
-        request = store.delete(args[0]);
-      } else if (method === 'index') {
-        const index = store.index(args[0]);
-        request = index.getAll(args[1]);
-      }
-
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => resolve(request.result);
+      txn.onerror = () => reject(txn.error);
+      txn.oncomplete = () => resolve(request.result);
     });
   }
 }
 
-// Global instance
+// Instancia global
 const storage = new StorageManager();
